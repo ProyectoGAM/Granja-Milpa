@@ -304,7 +304,8 @@ Desde el repositorio raíz:
 docker compose -f compose.dev.yaml up --build
 ```
 
-El compose raíz permite levantar conjuntamente Backend y Frontend.
+El compose raíz permite levantar conjuntamente Backend y Frontend, crea la red
+compartida y espera a que el backend esté saludable antes de iniciar el frontend.
 
 Para detenerlo:
 
@@ -312,11 +313,14 @@ Para detenerlo:
 docker compose -f compose.dev.yaml down
 ```
 
-Para eliminar también los volúmenes:
+Solo para reiniciar el entorno desde cero, eliminando también los volúmenes:
 
 ```bash
 docker compose -f compose.dev.yaml down -v
 ```
+
+Este comando borra los datos locales de PostgreSQL y los demás volúmenes del
+stack. Para detener la aplicación y conservar los datos, usá `down` sin `-v`.
 
 ---
 

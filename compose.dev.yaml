@@ -1,5 +1,20 @@
 name: gam-dev
 
 include:
-  - path: ./GAM-Frontend/compose.dev.yaml
   - path: ./GAM-Backend/compose.dev.yaml
+
+services:
+  frontend:
+    extends:
+      file: ./GAM-Frontend/compose.dev.yaml
+      service: frontend
+    # En el stack conjunto, el backend crea y administra la red compartida.
+    networks: !override
+      - gam-dev
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+volumes:
+  node-modules:
+  angular-cache:
