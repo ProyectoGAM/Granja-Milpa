@@ -9,7 +9,7 @@ Este repositorio actúa como **orquestador del proyecto** y utiliza Git Submodul
 
 Cada submódulo es un repositorio Git independiente, con su propio historial, ramas y releases.
 
-Documentación Swagger UI en desarrollo: http://localhost:8080/docs/
+Swagger UI en desarrollo está disponible en http://localhost:8080/docs/.
 
 ## Estructura
 
@@ -18,11 +18,12 @@ GAM/
 ├── GAM-Backend/
 ├── GAM-Frontend/
 ├── compose.dev.yaml
+├── compose.prod.yaml
 ├── .gitmodules
-└── README.md
+└── readme.md
 ```
 
-El repositorio raíz guarda solamente la referencia al commit exacto utilizado de cada submódulo.
+El repositorio raíz fija el commit de cada submódulo y contiene los Compose del sistema completo. Los archivos de cada componente aportan sus servicios y permiten ejecutar sus pruebas por separado.
 
 ---
 
@@ -31,8 +32,8 @@ El repositorio raíz guarda solamente la referencia al commit exacto utilizado d
 La forma recomendada es:
 
 ```bash
-git clone --recurse-submodules https://github.com/ProyectoGAM/GAM.git
-cd GAM
+git clone --recurse-submodules https://github.com/ProyectoGAM/Granja-Milpa.git
+cd Granja-Milpa
 ```
 
 Esto descarga automáticamente:
@@ -298,14 +299,13 @@ git push
 
 ## Desarrollo con Docker
 
-Desde el repositorio raíz:
+Desde el repositorio raíz, levantá el stack completo:
 
 ```bash
-docker compose -f compose.dev.yaml up --build
+docker compose -f compose.dev.yaml up --build --remove-orphans
 ```
 
-El compose raíz permite levantar conjuntamente Backend y Frontend, crea la red
-compartida y espera a que el backend esté saludable antes de iniciar el frontend.
+Caddy sirve la web con recarga en caliente en `http://localhost:4200`, junto con la API y las notificaciones en el mismo origen. El acceso directo a la API y Swagger sigue disponible en `http://localhost:8080`. `FRONTEND_DEV_PORT` y `API_PORT` permiten elegir los puertos locales. El nombre del proyecto y los volúmenes de desarrollo se conservan para reutilizar los datos existentes.
 
 Para detenerlo:
 
@@ -321,6 +321,28 @@ docker compose -f compose.dev.yaml down -v
 
 Este comando borra los datos locales de PostgreSQL y los demás volúmenes del
 stack. Para detener la aplicación y conservar los datos, usá `down` sin `-v`.
+
+---
+
+## Producción con Docker
+
+Cloná Granja-Milpa con sus submódulos en la VPS. Copiá `.env.example` a `.env.production`, completá los secretos y configurá el dominio definitivo. El DNS debe apuntar a la VPS y los puertos 80 y 443 deben estar disponibles para Caddy. Conservá `DEMO_DB_RESET_ENABLED=false` en la base productiva.
+
+Desplegá desde el repositorio raíz con los submódulos en las revisiones fijadas por el release:
+
+```bash
+git submodule update --init --recursive
+export RELEASE_SHA="$(git rev-parse HEAD)"
+docker compose --env-file .env.production -f compose.prod.yaml up -d --build --wait --remove-orphans
+```
+
+Caddy sirve el build de Angular, reenvía la API y Sanctum a PHP-FPM y conecta los WebSockets con Reverb. Gestiona el certificado del dominio y guarda su estado en los volúmenes `caddy-data` y `caddy-config`. PostgreSQL, Redis y el almacenamiento de Laravel conservan los volúmenes del proyecto `gam-prod`.
+
+En una base recién creada, completá `ADMIN_PASSWORD` y ejecutá `docker compose --env-file .env.production -f compose.prod.yaml exec api php artisan db:seed --force --no-interaction` para cargar los datos iniciales.
+
+Tras el arranque, comprobá `/healthz` y `/api/v1/health` en el dominio HTTPS, iniciá sesión y verificá que Reverb conecte. Para migrar una instalación anterior, liberá los puertos públicos del proxy anterior durante el cambio y reutilizá los volúmenes de `gam-prod`. Conservá los respaldos de la base y el almacenamiento antes de actualizar la revisión.
+
+Para desplegar desde GitHub Actions, configurá el entorno `production` **en el repositorio raíz** con los secretos `VPS_HOST`, `VPS_PORT`, `VPS_USER`, `VPS_SSH_KEY` y `VPS_KNOWN_HOSTS`. Definí `VPS_DEPLOY_DIR` como la ruta absoluta al clon de Granja-Milpa en la VPS. Ejecutá **Desplegar GAM** desde `main`. El job usa el commit seleccionado y sus submódulos exactos. Los despliegues independientes de los componentes tienen sus propios entornos en GitHub y deben apuntar a sus destinos anteriores si se siguen utilizando.
 
 ---
 

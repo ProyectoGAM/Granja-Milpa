@@ -1,0 +1,53 @@
+name: Desplegar GAM
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: gam-vps-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Desplegar el Compose raíz por SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}" "${VPS_DEPLOY_DIR:?}"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/gam_deploy
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          printf -v command 'flock -x "$HOME/.gam-vps-production.lock" bash -s -- %q %q' \
+            "$VPS_DEPLOY_DIR" "$GITHUB_SHA"
+          ssh -i ~/.ssh/gam_deploy -p "$VPS_PORT" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" "$command" <<'REMOTE'
+          set -euo pipefail
+          cd -- "$1"
+          test -f .env.production
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo 'El repositorio de despliegue tiene cambios locales.' >&2
+            exit 1
+          fi
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$2" refs/remotes/origin/main
+          git switch --detach "$2"
+          git submodule update --init --recursive
+          export RELEASE_SHA="$2"
+          docker compose --env-file .env.production -f compose.prod.yaml up -d --build --wait --remove-orphans
+          REMOTE

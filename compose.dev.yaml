@@ -1,20 +1,97 @@
 name: gam-dev
 
-include:
-  - path: ./GAM-Backend/compose.dev.yaml
+x-backend-compose: &backend-compose ./GAM-Backend/compose.dev.yaml
 
 services:
+  postgres:
+    extends: {file: *backend-compose, service: postgres}
+  postgres-test-database:
+    extends: {file: *backend-compose, service: postgres-test-database}
+  redis:
+    extends: {file: *backend-compose, service: redis}
+  mailpit:
+    extends: {file: *backend-compose, service: mailpit}
+  app-init:
+    extends: {file: *backend-compose, service: app-init}
+  storage-test-permissions:
+    extends: {file: *backend-compose, service: storage-test-permissions}
+  api:
+    extends: {file: *backend-compose, service: api}
+    environment:
+      SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:${FRONTEND_DEV_PORT:-4200},127.0.0.1:${FRONTEND_DEV_PORT:-4200},localhost:${API_PORT:-8080},127.0.0.1:${API_PORT:-8080},localhost:3000,127.0.0.1,127.0.0.1:8000,::1}
+  seed:
+    extends: {file: *backend-compose, service: seed}
+  horizon:
+    extends: {file: *backend-compose, service: horizon}
+  reverb:
+    extends: {file: *backend-compose, service: reverb}
+  scheduler:
+    extends: {file: *backend-compose, service: scheduler}
+  pulse:
+    extends: {file: *backend-compose, service: pulse}
+  swagger-ui:
+    extends: {file: *backend-compose, service: swagger-ui}
+
   frontend:
     extends:
       file: ./GAM-Frontend/compose.dev.yaml
       service: frontend
-    # En el stack conjunto, el backend crea y administra la red compartida.
-    networks: !override
-      - gam-dev
+    ports: !reset []
+    networks: !override [gam-dev]
+    environment:
+      GAM_DEV_PROXY_CONFIG: ""
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    ports:
+      - "127.0.0.1:${FRONTEND_DEV_PORT:-4200}:4200"
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    configs:
+      - source: caddy-dev
+        target: /etc/caddy/Caddyfile
+      - source: caddy-backend
+        target: /etc/caddy/backend.caddy
+    tmpfs:
+      - /config:uid=10001,gid=10001,mode=0700
+      - /data:uid=10001,gid=10001,mode=0700
+    networks:
+      gam-dev:
+        aliases: [gateway]
     depends_on:
-      gateway:
+      frontend:
         condition: service_healthy
+      api:
+        condition: service_healthy
+      swagger-ui:
+        condition: service_healthy
+      reverb:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+configs:
+  caddy-dev:
+    file: ./docker/caddy/dev.Caddyfile
+  caddy-backend:
+    file: ./docker/caddy/backend.caddy
 
 volumes:
   node-modules:
   angular-cache:
+  postgres-data:
+  redis-data:
+  vendor-data:
+  storage-data:
+  bootstrap-cache-data:
+
+networks:
+  gam-dev:
+    driver: bridge

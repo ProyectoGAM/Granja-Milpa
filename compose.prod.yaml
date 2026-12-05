@@ -1,0 +1,76 @@
+name: gam-prod
+
+x-backend-compose: &backend-compose ./GAM-Backend/compose.prod.yaml
+
+services:
+  postgres:
+    extends: {file: *backend-compose, service: postgres}
+  redis:
+    extends: {file: *backend-compose, service: redis}
+  app-init:
+    extends: {file: *backend-compose, service: app-init}
+  api:
+    extends: {file: *backend-compose, service: api}
+  horizon:
+    extends: {file: *backend-compose, service: horizon}
+  reverb:
+    extends: {file: *backend-compose, service: reverb}
+  scheduler:
+    extends: {file: *backend-compose, service: scheduler}
+  swagger-ui:
+    extends: {file: *backend-compose, service: swagger-ui}
+
+  # Contexto de build de Caddy. Compose no inicia contenedores para este servicio.
+  frontend-build:
+    scale: 0
+    build:
+      context: ./GAM-Frontend
+      target: build
+      args:
+        NODE_VERSION: ${NODE_VERSION:-24.15.0}
+
+  caddy:
+    image: gam-caddy:${RELEASE_SHA:?Set RELEASE_SHA to the root release commit SHA}
+    build:
+      context: ./docker/caddy
+      additional_contexts:
+        frontend: service:frontend-build
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      GAM_DOMAIN: ${GAM_DOMAIN:?Set GAM_DOMAIN to the public hostname without a scheme}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [backend]
+    depends_on:
+      api:
+        condition: service_healthy
+      reverb:
+        condition: service_started
+      swagger-ui:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres-data:
+  redis-data:
+  storage-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  backend:
+    name: gam_prod_backend
+    driver: bridge

@@ -2,8 +2,6 @@ name: Seguridad GAM
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: '33 8 * * 2'
@@ -30,6 +28,24 @@ jobs:
           done
       - name: Probar la política de bloqueo
         run: python3 -B -m unittest discover -s security/tests
+      - name: Validar los Compose del sistema
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          APP_KEY: validation-only
+          DB_PASSWORD: validation-only
+          GAM_REDIS_PASSWORD: validation-only
+          IDENTITY_PIN_PEPPER: validation-only
+        run: |
+          docker compose -f compose.dev.yaml config --quiet
+          docker compose --env-file .env.example -f compose.prod.yaml config --quiet
+      - name: Validar las rutas de Caddy
+        run: |
+          docker compose -f compose.dev.yaml run --rm --no-deps -T \
+            -e GAM_DOMAIN=validation.invalid -v "$PWD/docker/caddy:/checks:ro" \
+            --entrypoint sh caddy -ec '
+              for config in /checks/dev.Caddyfile /checks/prod.Caddyfile; do
+                caddy validate --config "$config" --adapter caddyfile
+              done'
       - name: Ejecutar suite Docker
         run: bash security/run.sh all
       - name: Publicar resultados filtrados
