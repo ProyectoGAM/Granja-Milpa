@@ -57,7 +57,8 @@ jobs:
           git submodule update --init --recursive
           export RELEASE_SHA="$2" DEMO_DB_RESET_ENABLED=false
           compose=(docker compose --env-file .env.production -f compose.prod.yaml)
-          "${compose[@]}" build
-          "${compose[@]}" run --rm --no-deps -T nginx nginx -t
-          "${compose[@]}" up -d --no-build --wait --remove-orphans
+          "${compose[@]}" build </dev/null
+          "${compose[@]}" run --rm --no-deps -T nginx nginx -t </dev/null
+          "${compose[@]}" up -d --no-build --wait --remove-orphans </dev/null
+          echo "Despliegue de $RELEASE_SHA completado y servicios saludables."
           REMOTE
