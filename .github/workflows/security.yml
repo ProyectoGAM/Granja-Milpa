@@ -40,6 +40,14 @@ jobs:
         run: |
           docker compose -f compose.dev.yaml config --quiet
           docker compose --env-file .env.example -f compose.prod.yaml config --quiet
+      - name: Validar las rutas de Caddy
+        run: |
+          docker compose -f compose.dev.yaml run --rm --no-deps -T \
+            -e GAM_DOMAIN=validation.invalid -v "$PWD/docker/caddy:/checks:ro" \
+            --entrypoint sh caddy -ec '
+              for config in /checks/dev.Caddyfile /checks/prod.Caddyfile; do
+                caddy validate --config "$config" --adapter caddyfile
+              done'
       - name: Ejecutar suite Docker
         run: bash security/run.sh all
       - name: Publicar resultados filtrados
