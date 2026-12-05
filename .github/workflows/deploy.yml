@@ -1,16 +1,23 @@
 name: Desplegar GAM
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: gam-vps-production
   cancel-in-progress: false
+  queue: max
 
 jobs:
+  security:
+    uses: ./.github/workflows/security.yml
   deploy:
+    needs: security
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
@@ -45,10 +52,10 @@ jobs:
             exit 1
           fi
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$2" refs/remotes/origin/main
+          test "$2" = "$(git rev-parse refs/remotes/origin/main)" || { echo "Despliegue omitido: main avanzó." >&2; exit 1; }
           git switch --detach "$2"
           git submodule update --init --recursive
-          export RELEASE_SHA="$2"
+          export RELEASE_SHA="$2" DEMO_DB_RESET_ENABLED=false
           compose=(docker compose --env-file .env.production -f compose.prod.yaml)
           "${compose[@]}" build
           "${compose[@]}" run --rm --no-deps -T nginx nginx -t

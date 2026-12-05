@@ -7,7 +7,7 @@ Este repositorio actúa como **orquestador del proyecto** y utiliza Git Submodul
 * `GAM-Backend`
 * `GAM-Frontend`
 
-Cada submódulo es un repositorio Git independiente, con su propio historial, ramas y releases.
+Cada submódulo es un repositorio Git independiente, con su propio historial y ramas. El despliegue se realiza desde el repositorio raíz.
 
 Swagger UI en desarrollo está disponible en http://localhost:8080/docs/.
 
@@ -346,7 +346,7 @@ En una base recién creada, completá `ADMIN_PASSWORD` y ejecutá `docker compos
 
 Tras el arranque, comprobá `/healthz` y `/api/v1/health` en el dominio HTTPS, iniciá sesión y verificá que Reverb conecte. Para migrar una instalación anterior, liberá los puertos públicos del proxy anterior durante el cambio y reutilizá los volúmenes de `gam-prod`. Conservá los respaldos de la base y el almacenamiento antes de actualizar la revisión.
 
-Para desplegar desde GitHub Actions, configurá el entorno `production` **en el repositorio raíz** con los secretos `VPS_HOST`, `VPS_PORT`, `VPS_USER`, `VPS_SSH_KEY` y `VPS_KNOWN_HOSTS`. Definí `VPS_DEPLOY_DIR` como la ruta absoluta al clon de Granja-Milpa en la VPS. Ejecutá **Desplegar GAM** desde `main`. El job usa el commit seleccionado y sus submódulos exactos. Los despliegues independientes de los componentes tienen sus propios entornos en GitHub y deben apuntar a sus destinos anteriores si se siguen utilizando.
+Para desplegar desde GitHub Actions, configurá el entorno `production` **en el repositorio raíz** con los secretos `VPS_HOST`, `VPS_PORT`, `VPS_USER`, `VPS_SSH_KEY` y `VPS_KNOWN_HOSTS`. Definí `VPS_DEPLOY_DIR` como la ruta absoluta al clon de Granja-Milpa en la VPS. Cada push a `main` ejecuta la suite de seguridad completa y, si pasa, despliega ese commit raíz y sus submódulos exactos. También podés ejecutar **Desplegar GAM** manualmente desde `main`. Los despliegues se serializan en la VPS, fuerzan `DEMO_DB_RESET_ENABLED=false` y no ejecutan reseteos ni seeders. Si `main` ya avanzó antes del despliegue, la ejecución anterior se detiene.
 
 ---
 
