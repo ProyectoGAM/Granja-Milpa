@@ -20,7 +20,7 @@ services:
   swagger-ui:
     extends: {file: *backend-compose, service: swagger-ui}
 
-  # Contexto de build de Caddy. Compose no inicia contenedores para este servicio.
+  # Contexto de build de Nginx. Compose no inicia contenedores para este servicio.
   frontend-build:
     scale: 0
     build:
@@ -29,10 +29,10 @@ services:
       args:
         NODE_VERSION: ${NODE_VERSION:-24.15.0}
 
-  caddy:
-    image: gam-caddy:${RELEASE_SHA:?Set RELEASE_SHA to the root release commit SHA}
+  nginx:
+    image: gam-nginx:${RELEASE_SHA:?Set RELEASE_SHA to the root release commit SHA}
     build:
-      context: ./docker/caddy
+      context: ./docker/nginx
       additional_contexts:
         frontend: service:frontend-build
     restart: unless-stopped
@@ -43,12 +43,14 @@ services:
       net.ipv4.ip_unprivileged_port_start: "0"
     environment:
       GAM_DOMAIN: ${GAM_DOMAIN:?Set GAM_DOMAIN to the public hostname without a scheme}
+      GAM_ACME_DIRECTORY: ${GAM_ACME_DIRECTORY:-https://acme-v02.api.letsencrypt.org/directory}
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - caddy-data:/data
-      - caddy-config:/config
+      - nginx-acme-data:/var/lib/nginx/acme
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,uid=101,gid=101,mode=0700
     networks: [backend]
     depends_on:
       api:
@@ -58,17 +60,22 @@ services:
       swagger-ui:
         condition: service_started
     healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/status"]
+      test:
+        - CMD-SHELL
+        - >-
+          wget -qO /dev/null http://127.0.0.1:8080/status &&
+          curl -fsS --noproxy '*' --max-time 5 --resolve "$${GAM_DOMAIN}:443:127.0.0.1"
+          "https://$${GAM_DOMAIN}/healthz" >/dev/null
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 5
+      start_period: 120s
 
 volumes:
   postgres-data:
   redis-data:
   storage-data:
-  caddy-data:
-  caddy-config:
+  nginx-acme-data:
 
 networks:
   backend:

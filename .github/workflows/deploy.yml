@@ -49,5 +49,8 @@ jobs:
           git switch --detach "$2"
           git submodule update --init --recursive
           export RELEASE_SHA="$2"
-          docker compose --env-file .env.production -f compose.prod.yaml up -d --build --wait --remove-orphans
+          compose=(docker compose --env-file .env.production -f compose.prod.yaml)
+          "${compose[@]}" build
+          "${compose[@]}" run --rm --no-deps -T nginx nginx -t
+          "${compose[@]}" up -d --no-build --wait --remove-orphans
           REMOTE
