@@ -28,7 +28,7 @@ jobs:
           done
       - name: Probar la política de bloqueo
         run: python3 -B -m unittest discover -s security/tests
-      - name: Validar los Compose del sistema
+      - name: Validar los Compose y Nginx
         env:
           RELEASE_SHA: ${{ github.sha }}
           APP_KEY: validation-only
@@ -38,14 +38,9 @@ jobs:
         run: |
           docker compose -f compose.dev.yaml config --quiet
           docker compose --env-file .env.example -f compose.prod.yaml config --quiet
-      - name: Validar las rutas de Caddy
-        run: |
-          docker compose -f compose.dev.yaml run --rm --no-deps -T \
-            -e GAM_DOMAIN=validation.invalid -v "$PWD/docker/caddy:/checks:ro" \
-            --entrypoint sh caddy -ec '
-              for config in /checks/dev.Caddyfile /checks/prod.Caddyfile; do
-                caddy validate --config "$config" --adapter caddyfile
-              done'
+          docker compose -f compose.dev.yaml run --rm --no-deps -T --entrypoint nginx nginx -t
+          docker compose --env-file .env.example -f compose.prod.yaml build nginx
+          docker compose --env-file .env.example -f compose.prod.yaml run --rm --no-deps -T nginx nginx -t
       - name: Ejecutar suite Docker
         run: bash security/run.sh all
       - name: Publicar resultados filtrados

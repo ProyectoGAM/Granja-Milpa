@@ -305,7 +305,7 @@ Desde el repositorio raíz, levantá el stack completo:
 docker compose -f compose.dev.yaml up --build --remove-orphans
 ```
 
-Caddy sirve la web con recarga en caliente en `http://localhost:4200`, junto con la API y las notificaciones en el mismo origen. El acceso directo a la API y Swagger sigue disponible en `http://localhost:8080`. `FRONTEND_DEV_PORT` y `API_PORT` permiten elegir los puertos locales. El nombre del proyecto y los volúmenes de desarrollo se conservan para reutilizar los datos existentes.
+Nginx sirve la web con recarga en caliente en `http://localhost:4200`, junto con la API y las notificaciones en el mismo origen. El acceso directo a la API y Swagger sigue disponible en `http://localhost:8080`. `FRONTEND_DEV_PORT` y `API_PORT` permiten elegir los puertos locales. El nombre del proyecto y los volúmenes de desarrollo se conservan para reutilizar los datos existentes.
 
 Para detenerlo:
 
@@ -326,7 +326,7 @@ stack. Para detener la aplicación y conservar los datos, usá `down` sin `-v`.
 
 ## Producción con Docker
 
-Cloná Granja-Milpa con sus submódulos en la VPS. Copiá `.env.example` a `.env.production`, completá los secretos y configurá el dominio definitivo. El DNS debe apuntar a la VPS y los puertos 80 y 443 deben estar disponibles para Caddy. Conservá `DEMO_DB_RESET_ENABLED=false` en la base productiva.
+Cloná Granja-Milpa con sus submódulos en la VPS. Copiá `.env.example` a `.env.production`, completá los secretos y configurá el dominio definitivo. El DNS debe apuntar a la VPS y los puertos 80 y 443 deben llegar a Nginx para el desafío ACME y HTTPS. Conservá `DEMO_DB_RESET_ENABLED=false` en la base productiva.
 
 Desplegá desde el repositorio raíz con los submódulos en las revisiones fijadas por el release:
 
@@ -336,7 +336,11 @@ export RELEASE_SHA="$(git rev-parse HEAD)"
 docker compose --env-file .env.production -f compose.prod.yaml up -d --build --wait --remove-orphans
 ```
 
-Caddy sirve el build de Angular, reenvía la API y Sanctum a PHP-FPM y conecta los WebSockets con Reverb. Gestiona el certificado del dominio y guarda su estado en los volúmenes `caddy-data` y `caddy-config`. PostgreSQL, Redis y el almacenamiento de Laravel conservan los volúmenes del proyecto `gam-prod`.
+Nginx sirve el build de Angular, reenvía la API y Sanctum a PHP-FPM y conecta los WebSockets con Reverb. El módulo ACME solicita y renueva el certificado con Let's Encrypt y guarda su estado en `nginx-acme-data`. En el primer arranque, Compose espera hasta que el certificado del dominio sea válido y la API responda. PostgreSQL, Redis y el almacenamiento de Laravel usan los volúmenes del proyecto `gam-prod`.
+
+El HTML de Angular se revalida al recargar. Los archivos versionados tienen caché de navegador y las rutas de API y Sanctum envían `no-store`.
+
+Al actualizar desde Caddy, `--remove-orphans` libera sus puertos para Nginx. Si falla la transición, volvé al commit desplegado anteriormente y repetí el comando de despliegue con ese `RELEASE_SHA`. Los volúmenes anteriores de Caddy permiten recuperar el certificado al volver a esa revisión.
 
 En una base recién creada, completá `ADMIN_PASSWORD` y ejecutá `docker compose --env-file .env.production -f compose.prod.yaml exec api php artisan db:seed --force --no-interaction` para cargar los datos iniciales.
 
