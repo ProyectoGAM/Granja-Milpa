@@ -30,6 +30,16 @@ jobs:
           done
       - name: Probar la política de bloqueo
         run: python3 -B -m unittest discover -s security/tests
+      - name: Validar los Compose del sistema
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          APP_KEY: validation-only
+          DB_PASSWORD: validation-only
+          GAM_REDIS_PASSWORD: validation-only
+          IDENTITY_PIN_PEPPER: validation-only
+        run: |
+          docker compose -f compose.dev.yaml config --quiet
+          docker compose --env-file .env.example -f compose.prod.yaml config --quiet
       - name: Ejecutar suite Docker
         run: bash security/run.sh all
       - name: Publicar resultados filtrados
