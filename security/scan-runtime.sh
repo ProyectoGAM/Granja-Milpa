@@ -6,8 +6,87 @@ production_compose() (
     export APP_KEY="$GAM_SECURITY_APP_KEY" DB_DATABASE=fixture DB_USERNAME=fixture DB_PASSWORD=fixture
     export GAM_REDIS_PASSWORD=fixture SESSION_DOMAIN=web.test IDENTITY_PIN_PEPPER=fixture
     export SANCTUM_STATEFUL_DOMAINS=web.test DEMO_DB_RESET_ENABLED=false DOCKER_DEFAULT_PLATFORM=linux/amd64
-    docker compose --env-file /dev/null -p "$project" -f compose.prod.yaml "$@"
+    export GAM_DOMAIN=web.test GAM_ACME_DIRECTORY=https://acme.invalid/directory
+    timeout 900 docker compose --env-file /dev/null -p "$project" -f compose.prod.yaml "$@"
 )
+
+scan_production() {
+    local -a compose_prod
+    if [[ "$mode" == all ]]; then
+        mkdir -p "$scratch/release"
+        if ! git archive HEAD compose.prod.yaml docker/nginx | tar -xf - -C "$scratch/release"; then
+            record_failure 'No se pudo preparar el Compose raíz'
+            return
+        fi
+        ln -s ../backend "$scratch/release/GAM-Backend"
+        ln -s ../frontend "$scratch/release/GAM-Frontend"
+        compose_prod=(production_compose release)
+    else
+        compose_prod=(docker compose --env-file "${GAM_PRODUCTION_ENV_FILE:-.env.production}" -f compose.prod.yaml)
+    fi
+
+    local inventory=security/production-inventory.py plan="$reports/production-expected.json"
+    if ! "${compose_prod[@]}" config --format json 2> "$reports/production-compose.log" |
+        python3 "$inventory" plan > "$plan"; then
+        record_failure 'No se pudo resolver el inventario productivo'
+        return
+    fi
+    local name ref action id check_log="$reports/production-nginx.log"
+    if [[ "$mode" == all ]]; then
+        if ! python3 "$inventory" build-list < "$plan" > "$scratch/production-build.tsv"; then
+            record_failure 'No se pudo preparar la lista de imágenes productivas'
+            return
+        fi
+        # Bake necesita el grafo completo, incluido frontend-build (scale:0).
+        if ! COMPOSE_BAKE=true "${compose_prod[@]}" build > "$reports/production-build.log" 2>&1; then
+            record_failure 'No se pudo construir el grafo productivo de Compose'
+            return
+        fi
+        if docker image inspect "$project-frontend-build" >/dev/null 2>&1; then
+            built_images+=("$project-frontend-build")
+        fi
+        while IFS=$'\t' read -r name ref action; do
+            if [[ "$action" == build ]]; then
+                built_images+=("$ref")
+            elif ! timeout 360 docker pull --platform linux/amd64 "$ref" > "$reports/production-pull-$name.log" 2>&1; then
+                record_failure "No se pudo descargar la imagen productiva de $name"
+                return
+            fi
+        done < "$scratch/production-build.tsv"
+    fi
+
+    local manifest="$reports/production-images.json"
+    if ! python3 "$inventory" resolve < "$plan" > "$manifest" ||
+       ! python3 -c 'import json, sys; print(*sorted({entry["id"] for entry in json.load(sys.stdin).values()}), sep="\n")' \
+           < "$manifest" > "$scratch/production-ids.txt"; then
+        record_failure 'Faltan imágenes productivas construidas o descargadas'
+        return
+    fi
+    if [[ "$mode" == all ]]; then
+        id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["nginx"]["id"])' < "$manifest")
+        if ! timeout 60 docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,uid=101,gid=101,mode=0700 \
+            --tmpfs /var/lib/nginx/acme:rw,nosuid,uid=101,gid=101,mode=0700 \
+            -e GAM_DOMAIN=web.test -e GAM_ACME_DIRECTORY=https://acme.invalid/directory "$id" nginx -t > "$check_log" 2>&1; then
+            record_failure 'Falló nginx -t sobre la imagen productiva analizada'
+        fi
+    fi
+    while read -r id; do
+        name="image-prod-${id#sha256:}"
+        if ! docker image save -o "$scratch/image.tar" "$id"; then
+            record_failure "No se pudo exportar la imagen productiva $id"
+            continue
+        fi
+        chmod 644 "$scratch/image.tar"
+        run_tool trivy image --skip-db-update --input /input/image.tar --scanners vuln --list-all-pkgs --format json \
+            > "$reports/$name.json" 2> "$reports/$name.log" || record_failure "No se pudo analizar la imagen productiva $id"
+        unlink "$scratch/image.tar"
+    done < "$scratch/production-ids.txt"
+    if ! python3 "$inventory" resolve < "$plan" > "$scratch/production-images-at-end.json" ||
+       ! cmp -s "$manifest" "$scratch/production-images-at-end.json"; then
+        record_failure 'El inventario de imágenes cambió durante el escaneo'
+    fi
+}
 
 scan_runtime() {
     local model

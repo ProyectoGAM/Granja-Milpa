@@ -6,8 +6,8 @@ cd "$root"
 mode=${1:-code}
 component=${2:-both}
 case "$mode:$component" in
-    code:both|code:backend|code:frontend|all:both) ;;
-    *) printf 'Uso: bash security/run.sh {code [backend|frontend]|all}\n' >&2; exit 20 ;;
+    code:both|code:backend|code:frontend|all:both|images:both) ;;
+    *) printf 'Uso: bash security/run.sh {code [backend|frontend]|all|images}\n' >&2; exit 20 ;;
 esac
 
 for command in git docker python3 tar timeout; do
@@ -33,6 +33,8 @@ if [[ "$mode" == all ]]; then
     export GAM_SECURITY_API="gam-security-api:$project" GAM_SECURITY_WEB="gam-security-web:$project"
     GAM_SECURITY_APP_KEY=$(python3 -c 'import base64, secrets; print("base64:" + base64.b64encode(secrets.token_bytes(32)).decode())')
     export GAM_SECURITY_APP_KEY
+fi
+if [[ "$mode" != code ]]; then
     source security/scan-runtime.sh
 fi
 cleanup() {
@@ -42,6 +44,7 @@ cleanup() {
         result=20
     fi
     if ((${#built_images[@]})); then
+        mapfile -t built_images < <(printf '%s\n' "${built_images[@]}" | sort -u)
         docker image rm "${built_images[@]}" >> "$reports/cleanup.log" 2>&1 || result=20
     fi
     python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$scratch" || result=20
@@ -52,7 +55,7 @@ trap cleanup EXIT
 trap 'exit 20' INT TERM
 
 run_tool() {
-    timeout 360 "${compose[@]}" run --no-deps --rm -T "$@"
+    timeout 360 "${compose[@]}" run --no-deps --rm -T "$@" </dev/null
 }
 
 status=0
@@ -107,12 +110,22 @@ scan_lock() {
 }
 
 printf 'Granja-Milpa %s\n' "$(git rev-parse HEAD)" > "$reports/revisions.txt"
-if [[ "$component" != frontend ]]; then
+if [[ "$mode" == images ]]; then
+    for repo in GAM-Backend GAM-Frontend; do
+        if [[ "$(git -C "$repo" rev-parse --show-toplevel)" == "$root/$repo" ]] &&
+           sha=$(git -C "$repo" rev-parse --verify HEAD); then
+            printf '%s %s\n' "$repo" "$sha" >> "$reports/revisions.txt"
+        else
+            record_failure "No se pudo registrar el SHA de $repo"
+        fi
+    done
+fi
+if [[ "$mode" != images && "$component" != frontend ]]; then
     scan_component backend GAM-Backend app routes bootstrap config database resources/js composer.json composer.lock package.json
     git -C GAM-Backend show HEAD:package-lock.json > "$scratch/backend/package-lock.json" ||
         { unlink "$scratch/backend/package-lock.json"; record_failure 'Backend: falta package-lock.json versionado'; }
 fi
-if [[ "$component" != backend ]]; then
+if [[ "$mode" != images && "$component" != backend ]]; then
     scan_component frontend GAM-Frontend src package.json package-lock.json
 fi
 
@@ -121,7 +134,7 @@ if run_tool trivy image --download-db-only --no-progress > "$reports/trivy-db.lo
    { sleep 3; run_tool trivy image --download-db-only --no-progress >> "$reports/trivy-db.log" 2>&1; }; then
     if timeout 30 "${compose[@]}" run --no-deps --rm -T --entrypoint /bin/cat trivy /cache/db/metadata.json \
         > "$reports/trivy-db-meta.json" 2>> "$reports/trivy-db.log" &&
-        python3 -c 'import datetime as d, json, sys; at = d.datetime.fromisoformat(json.load(sys.stdin)["UpdatedAt"].replace("Z", "+00:00")); sys.exit(not 0 <= (d.datetime.now(d.timezone.utc) - at).total_seconds() <= 172800)' \
+        python3 -c 'import datetime as d, json, re, sys; raw = json.load(sys.stdin)["UpdatedAt"]; at = d.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", raw).replace("Z", "+00:00")); sys.exit(not 0 <= (d.datetime.now(d.timezone.utc) - at).total_seconds() <= 172800)' \
         < "$reports/trivy-db-meta.json"; then
         db_ready=true
     else
@@ -129,7 +142,7 @@ if run_tool trivy image --download-db-only --no-progress > "$reports/trivy-db.lo
     fi
 fi
 
-if [[ "$db_ready" == true ]]; then
+if [[ "$db_ready" == true && "$mode" != images ]]; then
     if [[ "$component" != frontend ]]; then
         scan_lock composer backend composer.json composer.lock
         scan_lock npm-backend backend package.json package-lock.json
@@ -137,12 +150,15 @@ if [[ "$db_ready" == true ]]; then
     if [[ "$component" != backend ]]; then
         scan_lock npm-frontend frontend package.json package-lock.json
     fi
-else
+elif [[ "$db_ready" != true ]]; then
     record_failure 'Trivy: no se pudo descargar la base de vulnerabilidades'
 fi
 
 if [[ "$mode" == all && "$db_ready" == true && -f "$scratch/backend.approved" && -f "$scratch/frontend.approved" ]]; then
+    scan_production
     scan_runtime
+elif [[ "$mode" == images && "$db_ready" == true ]]; then
+    scan_production
 fi
 
 if python3 security/check-results.py "$reports" "$component" "$status" "$mode"; then

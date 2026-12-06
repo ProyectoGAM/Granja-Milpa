@@ -40,11 +40,12 @@ jobs:
           docker compose -f compose.dev.yaml config --quiet
           docker compose --env-file .env.example -f compose.prod.yaml config --quiet
           docker compose -f compose.dev.yaml run --rm --no-deps -T --entrypoint nginx nginx -t
-          docker compose --env-file .env.example -f compose.prod.yaml build nginx
-          docker compose --env-file .env.example -f compose.prod.yaml run --rm --no-deps -T nginx nginx -t
       - name: Ejecutar suite Docker
         run: bash security/run.sh all
-      - name: Publicar resultados filtrados
+      - name: Preparar informes completos saneados
+        if: always()
+        run: python3 -B security/export-artifacts.py .security-reports
+      - name: Publicar resúmenes e informes saneados
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -52,6 +53,7 @@ jobs:
           path: |
             .security-reports/*/summary.json
             .security-reports/*/summary.md
+            .security-reports/*/artifacts/*.json
           if-no-files-found: warn
           retention-days: 14
           include-hidden-files: true
