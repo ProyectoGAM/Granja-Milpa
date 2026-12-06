@@ -34,23 +34,12 @@ ssh -o StrictHostKeyChecking=yes -p "${HETZNER_PORT:-22}" "$HETZNER_TARGET" "$co
 
 Opcionalmente, si operador ya dejó en el host el manifiesto de un escaneo exitoso, agregar `--manifest /ruta/verificada/production-images.json` al comando remoto. Comparar el ID (o digest de manifiesto) por servicio, no por tag; validar que no falten servicios, que salud/estado sean los esperados y que coincidan las tres revisiones. La prueba de origen intenta `127.0.0.1:443` con TLS validado; si el host no sirve TLS local no se puede atribuir la diferencia de cabeceras a Cloudflare, Nginx o al proxy a partir de esa prueba.
 
-## Si el servidor reconstruye: gate manual antes de `up`
+## Si el servidor reconstruye: gate automatizado antes de `up`
 
-Solo durante una ventana de despliegue autorizada, mantener el lock del flujo existente (`$HOME/.gam-vps-production.lock`) durante todo el proceso. Desde `VPS_DEPLOY_DIR`, los siguientes pasos suponen un checkout limpio ya fijado en el SHA autorizado, con gitlinks correctos. `build` **solo** construye; no ejecutar `up` si el análisis o la identidad fallan:
+Para una entrega autorizada, usar el workflow **Desplegar GAM**, manualmente sobre `main`. La comprobación en un push a `main` solo verifica. La secuencia completa está en [Corte definitivo de GAM](../docs/corte-definitivo.md).
 
-```bash
-set -euo pipefail
-export RELEASE_SHA="$(git rev-parse HEAD)" DEMO_DB_RESET_ENABLED=false
-compose=(docker compose --env-file .env.production -f compose.prod.yaml)
-COMPOSE_BAKE=true "${compose[@]}" build
-GAM_PRODUCTION_ENV_FILE=.env.production bash security/run.sh images
-# Guardar production-images.json y summary.json de la corrida recién impresa.
-# Antes de un up autorizado: confirmar que los tags aún nombran los mismos IDs.
-manifest=/ruta/de/la/corrida/production-images.json
-"${compose[@]}" config --format json | python3 security/production-inventory.py plan \
-  | python3 security/production-inventory.py resolve | diff - "$manifest"
-```
+`deploy-release.sh` usa el lock existente y un checkout aislado para verificar gitlinks, ejecutar el build con Compose Bake y llamar a `run.sh images` con el entorno de despliegue. En este modo **todos** los hallazgos de imagen HIGH/CRITICAL bloquean (sin excepciones). Si hay un bloqueo, no se toca el checkout activo ni se inicia Nginx de prueba ni ningún servicio nuevo. Docker Compose se invoca después con `--no-build --pull never` y una configuración temporal fijada a los IDs escaneados, no a tags mutables. Se comprueban los IDs y el estado de los contenedores al terminar. Esto no ofrece rollback automático si falla el arranque después de la promoción.
 
-El modo `images` solo analiza las imágenes locales resueltas por el Compose real; no construye las imágenes de GAM, no ejecuta la aplicación ni abre DAST. Escribe reportes locales y usa contenedores aislados de Trivy. Si manifiesto, gate, Nginx y autorización coinciden, el flujo existente puede ejecutar `docker compose --env-file .env.production -f compose.prod.yaml up -d --no-build --wait --remove-orphans` y luego hacer el readback. Alternativa posterior: publicar exactamente los artefactos escaneados y desplegarlos por RepoDigest; compartir el SHA Git no alcanza. No se cambió el disparador automático de despliegue: antes de publicar en `main`, el responsable debe decidir cómo exigir el gate en su ventana de release.
+Los resúmenes, manifiestos y reportes completos saneados quedan en `.security-reports/deploy-<run>-<attempt>.tar.gz` del host y en el artefacto de Actions. Los logs de Compose y el contenido de dotenv no se envían a Actions. Los reportes de Semgrep/SCA/ZAP corresponden a la etapa de integración, no a una segunda auditoría sobre la VPS. La construcción necesita Compose con Buildx/Bake funcional (verificado con Compose 2.34).
 
-En cada ejecución de seguridad de un componente, Actions obtiene el `main` vigente de Granja-Milpa y conserva el SHA resuelto durante toda la corrida. En la suite completa, el submódulo compañero corresponde al gitlink de ese commit. Los pushes a `main` del repositorio raíz ejecutan la suite completa antes de desplegar sus submódulos fijados. Las revisiones del proxy, TLS, backups y artefacto desplegado requieren evidencia aparte. [Registro de riesgos](../docs/seguridad-gam.md)
+En cada ejecución de seguridad de un componente, Actions obtiene el `main` vigente de Granja-Milpa y conserva el SHA resuelto durante toda la corrida. En la suite completa, el submódulo compañero corresponde al gitlink de ese commit. Las revisiones efectivas del proxy, TLS y backups requieren evidencia aparte. [Registro de riesgos](../docs/seguridad-gam.md)

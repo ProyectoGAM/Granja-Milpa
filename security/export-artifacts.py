@@ -63,7 +63,8 @@ def zap(report):
 
 def export(root):
     incomplete = False
-    for run in sorted(root.glob("scan.*")):
+    runs = [root] if root.name.startswith("scan.") and root.is_dir() else sorted(root.glob("scan.*"))
+    for run in runs:
         target = run / "artifacts"
         target.mkdir(exist_ok=True)
         for path in sorted(run.glob("*.json")):

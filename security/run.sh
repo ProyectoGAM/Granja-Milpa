@@ -18,7 +18,13 @@ docker info >/dev/null || exit 20
 
 umask 077
 mkdir -p .security-reports
-reports=$(mktemp -d "$root/.security-reports/scan.XXXXXXXX")
+if [[ "$mode" == images && -n "${GAM_SECURITY_DEPLOY_TOKEN:-}" ]]; then
+    [[ "$GAM_SECURITY_DEPLOY_TOKEN" =~ ^[0-9]+-[0-9]+$ && ! -L .security-reports ]] || exit 20
+    reports="$root/.security-reports/scan.deploy-$GAM_SECURITY_DEPLOY_TOKEN"
+    mkdir -- "$reports"
+else
+    reports=$(mktemp -d "$root/.security-reports/scan.XXXXXXXX")
+fi
 scratch=$(mktemp -d)
 # Scanner UIDs need to traverse the bind mount. Only archived source and fixture inputs go here.
 chmod 755 "$scratch"

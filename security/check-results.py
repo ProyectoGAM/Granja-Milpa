@@ -48,10 +48,11 @@ def evaluate(directory, component, operational, mode="code"):
 
     if (directory / "errors.log").is_file():
         errors.extend((directory / "errors.log").read_text().splitlines())
-    try:
-        apply_exceptions(findings)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        errors.append(f"exceptions.json: {type(exc).__name__}")
+    if mode != "images":
+        try:
+            apply_exceptions(findings)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"exceptions.json: {type(exc).__name__}")
     result = 20 if errors or operational else 10 if any(item["blocking"] for item in findings) else 0
     summary = {
         "result": result,

@@ -18,7 +18,7 @@ jobs:
     uses: ./.github/workflows/security.yml
   deploy:
     needs: security
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -39,26 +39,50 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/gam_deploy
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
 
-          printf -v command 'flock -x "$HOME/.gam-vps-production.lock" bash -s -- %q %q' \
-            "$VPS_DEPLOY_DIR" "$GITHUB_SHA"
+          printf -v command 'flock -x "$HOME/.gam-vps-production.lock" bash -s -- %q %q %q' \
+            "$VPS_DEPLOY_DIR" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          evidence="$RUNNER_TEMP/gam-vps-evidence"
+          mkdir -p "$evidence"
+          partial="$RUNNER_TEMP/gam-deployment.partial"
+          result=0
           ssh -i ~/.ssh/gam_deploy -p "$VPS_PORT" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" "$command" <<'REMOTE'
+            "$VPS_USER@$VPS_HOST" "$command" > "$partial" <<'REMOTE' || result=$?
           set -euo pipefail
+          exec 3>&1
+          exec >&2
           cd -- "$1"
+          live=$(pwd -P)
           test -f .env.production
-          if [[ -n "$(git status --porcelain)" ]]; then
+          live_status=$(git status --porcelain 2>/dev/null) || { echo 'No se pudo leer el estado de Git.' >&2; exit 1; }
+          if [[ -n "$live_status" ]]; then
             echo 'El repositorio de despliegue tiene cambios locales.' >&2
             exit 1
           fi
-          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main >/dev/null 2>&1 ||
+            { echo 'No se pudo verificar main en el remoto.' >&2; exit 1; }
           test "$2" = "$(git rev-parse refs/remotes/origin/main)" || { echo "Despliegue omitido: main avanzó." >&2; exit 1; }
-          git switch --detach "$2"
-          git submodule update --init --recursive
-          export RELEASE_SHA="$2" DEMO_DB_RESET_ENABLED=false
-          compose=(docker compose --env-file .env.production -f compose.prod.yaml)
-          "${compose[@]}" build </dev/null
-          "${compose[@]}" run --rm --no-deps -T nginx nginx -t </dev/null
-          "${compose[@]}" up -d --no-build --wait --remove-orphans </dev/null
-          echo "Despliegue de $RELEASE_SHA completado y servicios saludables."
+          candidate=$(mktemp -d -t gam-release.XXXXXXXX)
+          trap 'rm -rf -- "$candidate"' EXIT
+          git clone --quiet --shared --no-checkout "$live" "$candidate" </dev/null >/dev/null 2>&1 ||
+            { echo 'No se pudo preparar el checkout aislado.' >&2; exit 1; }
+          git -C "$candidate" switch --detach "$2" </dev/null >/dev/null 2>&1 ||
+            { echo 'No se pudo fijar el SHA en el checkout aislado.' >&2; exit 1; }
+          bash "$candidate/security/deploy-release.sh" "$live" "$2" "$3" </dev/null >&3
           REMOTE
+          printf 'release_sha=%s\nssh_exit=%s\n' "$GITHUB_SHA" "$result" > "$evidence/transport.txt"
+          if tar -tzf "$partial" 2>/dev/null | grep -Fx 'deployment-status.json' >/dev/null; then
+            mv -- "$partial" "$evidence/deployment.tar.gz"
+          else
+            echo 'No se recibió un paquete válido de evidencias del servidor.' >&2
+            exit 20
+          fi
+          exit "$result"
+      - name: Conservar evidencia del gate y del despliegue
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gam-deployment-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gam-vps-evidence/
+          if-no-files-found: warn
+          retention-days: 30
