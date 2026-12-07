@@ -77,6 +77,12 @@ scan_production() {
             record_failure "No se pudo exportar la imagen productiva $id"
             continue
         fi
+        if ! python3 "$inventory" archive "$id" "$scratch/image.tar" > "$reports/production-image-${id#sha256:}.json" \
+            2> "$reports/$name-archive.log"; then
+            record_failure "El archivo exportado no coincide con la imagen productiva $id"
+            unlink "$scratch/image.tar"
+            continue
+        fi
         chmod 644 "$scratch/image.tar"
         run_tool trivy image --skip-db-update --input /input/image.tar --scanners vuln --list-all-pkgs --format json \
             > "$reports/$name.json" 2> "$reports/$name.log" || record_failure "No se pudo analizar la imagen productiva $id"

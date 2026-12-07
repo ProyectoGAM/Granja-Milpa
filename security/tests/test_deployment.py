@@ -35,6 +35,9 @@ class ReleaseGateTest(unittest.TestCase):
             (work / "revisions.txt").write_text("Granja-Milpa fixture\n")
             (work / "production-expected.json").write_text(json.dumps({"nginx": {"reference": "nginx:release"}}))
             (work / "production-images.json").write_text(json.dumps({"nginx": {"reference": "nginx:release", "id": IMAGE}}))
+            (work / f"production-image-{IMAGE[7:]}.json").write_text(json.dumps({
+                "docker_id": IMAGE, "config_id": IMAGE, "archive_sha256": "sha256:" + "b" * 64,
+            }))
             (work / f"image-prod-{IMAGE[7:]}.json").write_text(json.dumps({
                 "Metadata": {"ImageID": IMAGE}, "Results": [{"Class": "os-pkgs", "Packages": [{"Name": "fixture"}],
                     "Vulnerabilities": [{"VulnerabilityID": "FIXTURE", "PkgName": "fixture",

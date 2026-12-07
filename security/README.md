@@ -16,7 +16,9 @@ La suite completa crea cuentas, unidades productivas y un dispositivo sintético
 
 Cada corrida guarda sus resultados debajo de `.security-reports/`. El código 0 indica éxito, 10 indica un hallazgo bloqueante y 20 indica una prueba incompleta o un error operativo. Abrí `summary.md` para ubicar la etapa. CI publica los resúmenes y el JSON por herramienta con todas las ocurrencias en `artifacts/`. No se adjuntan logs, código fuente capturado, configuración de imagen con variables de entorno, ni evidencia/datos de solicitudes ZAP. Los originales crudos siguen siendo locales.
 
-En `all`, el inventario se deriva del Compose raíz renderizado: cada servicio ejecutable necesita una referencia explícita, y un contexto de build sin imagen ni réplicas (como `frontend-build`) no se cuenta como runtime. Quedan ligados servicio, referencia, ID de configuración y RepoDigests disponibles. Trivy analiza una vez cada ID productivo e incluye el Nginx raíz; una ausencia o un ID distinto del esperado da código 20. Los avisos altos o críticos bloquean. El fixture pasivo es adicional y no reemplaza ese inventario.
+En `all`, el inventario se deriva del Compose raíz renderizado: cada servicio ejecutable necesita una referencia explícita, y un contexto de build sin imagen ni réplicas (como `frontend-build`) no se cuenta como runtime. Quedan ligados el servicio, la referencia, el ID de Docker y los RepoDigests disponibles. Docker clásico identifica la configuración; con containerd el ID puede identificar un manifiesto o índice OCI. Trivy analiza una vez cada ID productivo, incluido Nginx. La prueba `production-image-<id>.json` registra los SHA-256 del archivo, de la configuración que debe reportar Trivy y del manifiesto OCI cuando corresponda. Una imagen, prueba o informe incorrecto o ausente da código 20. El ID fijado para desplegar sigue siendo el de Docker. Los avisos altos o críticos bloquean. El fixture pasivo es adicional y no reemplaza ese inventario.
+
+Para comprobar un archivo ya exportado por ID sin ejecutar Trivy: `python3 security/production-inventory.py archive <docker-id> <image.tar>`.
 
 ## Comparar con el servidor sin desplegar
 

@@ -136,7 +136,13 @@ def production_findings(directory, versions=None):
         if not path.is_file():
             raise FileNotFoundError(f"Production image not scanned: {service} ({identity})")
         report = json.loads(path.read_text())
-        if report["Metadata"]["ImageID"] != identity:
+        proof = json.loads((directory / f"production-image-{identity[7:]}.json").read_text())
+        digest = r"sha256:[a-f0-9]{64}"
+        if (proof["docker_id"] != identity or not re.fullmatch(digest, proof["config_id"])
+                or not re.fullmatch(digest, proof["archive_sha256"])
+                or (proof["config_id"] != identity and not re.fullmatch(digest, proof.get("manifest_id", "")))):
+            raise ValueError(f"Production archive identity mismatch: {service} ({identity})")
+        if report["Metadata"]["ImageID"] != proof["config_id"]:
             raise ValueError(f"Trivy report image ID mismatch: {service} ({identity})")
         if versions is not None and report.get("Trivy", {}).get("Version"):
             versions["trivy"] = report["Trivy"]["Version"]

@@ -1,5 +1,6 @@
 """Export tool-format JSON without code fragments, request data or image environment."""
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -75,6 +76,9 @@ def export(root):
                 sanitizer = trivy
             elif name == "zap.json":
                 sanitizer = zap
+            elif re.fullmatch(r"production-image-[a-f0-9]{64}\.json", name):
+                sanitizer = lambda data: {key: data[key] for key in
+                                          ("docker_id", "config_id", "archive_sha256", "manifest_id") if key in data}
             elif name in {"production-images.json", "production-expected.json", "trivy-db-meta.json"}:
                 sanitizer = lambda data: data
             else:
