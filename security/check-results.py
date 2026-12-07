@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -23,13 +24,19 @@ def evaluate(directory, component, operational, mode="code"):
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
             errors.append(f"{name}: {type(exc).__name__}")
 
-    for target in components:
+    for target in components if mode != "images" else ():
         read(f"sast-{target}", lambda report: sast(report))
         locks = ("composer", "npm-backend") if target == "backend" else ("npm-frontend",)
         for lock in locks:
             production = set()
             read(f"sca-{lock}-prod", lambda report: sca(report, lock, production, False))
             read(f"sca-{lock}-dev", lambda report: sca(report, lock, production, True))
+
+    if mode in {"all", "images"}:
+        try:
+            findings.extend(production_findings(directory, versions))
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            errors.append(f"production coverage: {type(exc).__name__}: {exc}")
 
     if mode == "all":
         for target in ("backend", "frontend", "postgres", "redis", "swagger", "gateway"):
@@ -41,10 +48,11 @@ def evaluate(directory, component, operational, mode="code"):
 
     if (directory / "errors.log").is_file():
         errors.extend((directory / "errors.log").read_text().splitlines())
-    try:
-        apply_exceptions(findings)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        errors.append(f"exceptions.json: {type(exc).__name__}")
+    if mode != "images":
+        try:
+            apply_exceptions(findings)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"exceptions.json: {type(exc).__name__}")
     result = 20 if errors or operational else 10 if any(item["blocking"] for item in findings) else 0
     summary = {
         "result": result,
@@ -109,6 +117,37 @@ def image(report, target):
             yield dict(tool="trivy-image", id=item["VulnerabilityID"], target=target,
                        package=item["PkgName"], version=item["InstalledVersion"], severity=severity,
                        blocking=severity in {"HIGH", "CRITICAL"})
+
+
+def production_findings(directory, versions=None):
+    expected = json.loads((directory / "production-expected.json").read_text())
+    actual = json.loads((directory / "production-images.json").read_text())
+    if not expected or expected.keys() != actual.keys():
+        raise ValueError("Production service inventories differ")
+    scanned = set()
+    for service, planned in expected.items():
+        entry = actual[service]
+        identity = entry["id"]
+        if entry["reference"] != planned["reference"] or not re.fullmatch(r"sha256:[a-f0-9]{64}", identity):
+            raise ValueError(f"Production image identity mismatch: {service}")
+        if identity in scanned:
+            continue
+        path = directory / f"image-prod-{identity[7:]}.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"Production image not scanned: {service} ({identity})")
+        report = json.loads(path.read_text())
+        proof = json.loads((directory / f"production-image-{identity[7:]}.json").read_text())
+        digest = r"sha256:[a-f0-9]{64}"
+        if (proof["docker_id"] != identity or not re.fullmatch(digest, proof["config_id"])
+                or not re.fullmatch(digest, proof["archive_sha256"])
+                or (proof["config_id"] != identity and not re.fullmatch(digest, proof.get("manifest_id", "")))):
+            raise ValueError(f"Production archive identity mismatch: {service} ({identity})")
+        if report["Metadata"]["ImageID"] != proof["config_id"]:
+            raise ValueError(f"Trivy report image ID mismatch: {service} ({identity})")
+        if versions is not None and report.get("Trivy", {}).get("Version"):
+            versions["trivy"] = report["Trivy"]["Version"]
+        yield from image(report, entry["reference"])
+        scanned.add(identity)
 
 
 def http(results):
