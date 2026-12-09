@@ -80,6 +80,8 @@ main() {
     verify_pins "$candidate" true
 
     local -a compose=(docker compose --env-file "$GAM_PRODUCTION_ENV_FILE" -f compose.prod.yaml -f compose.deployment-development.yaml)
+    stage=edge
+    "${compose[@]}" config --format json | python3 -B security/check-development-edge.py
     stage=build
     # Construir todo el grafo (incluido frontend-build), sin iniciar servicios.
     COMPOSE_BAKE=true "${compose[@]}" build </dev/null > "$candidate/.build.log" 2>&1

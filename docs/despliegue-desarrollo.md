@@ -1,6 +1,6 @@
 # Despliegue de desarrollo detrás de Nginx
 
-**Migración pendiente:** este modelo crea volúmenes nuevos. No ejecutar sobre el servidor anterior hasta identificar el proyecto y sus volúmenes, decidir cómo conservar sus datos y planificar el cambio sin afectar otras aplicaciones.
+Desarrollo utiliza volúmenes nuevos; no migra ni elimina los datos del despliegue anterior. Antes de desplegar, detener o desconectar de la red compartida cualquier contenedor anterior que use el alias `gam_web`, para evitar respuestas ambiguas. El despliegue comprueba ese alias y se detiene si otro proyecto ya lo utiliza.
 
 El workflow `Desplegar GAM` permite elegir `development`. El servidor debe tener Docker y Compose con soporte para `!reset`, y el usuario `gam-deploy` debe poder ejecutar Docker y acceder al checkout y sus submódulos. El checkout necesita un remoto `origin` y acceso a GitHub. El workflow actual despliega únicamente el último commit de `main` y aplica el mismo gate de seguridad que producción.
 

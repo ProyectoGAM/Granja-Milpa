@@ -12,6 +12,7 @@ from unittest.mock import patch
 from test_policy import policy
 
 
+edge = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-development-edge.py"))
 inventory = runpy.run_path(str(Path(__file__).resolve().parents[1] / "production-inventory.py"))
 IMAGE = "sha256:" + "a" * 64
 SHA = "a" * 40
@@ -45,6 +46,14 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertTrue(model["networks"]["edge"]["external"])
         self.assertEqual(model["networks"]["backend"]["name"], "gam_development_backend")
 
+    def test_development_edge_rejects_foreign_alias_but_allows_own_service(self):
+        def container(project, service, alias):
+            return {"Config": {"Labels": {"com.docker.compose.project": project, "com.docker.compose.service": service}},
+                    "NetworkSettings": {"Networks": {"edge": {"Aliases": [alias]}}}}
+        self.assertFalse(edge["conflicting_alias"]([container("gam-development", "nginx", "gam_web")], "edge"))
+        self.assertFalse(edge["conflicting_alias"]([container("other", "web", "unrelated")], "edge"))
+        self.assertTrue(edge["conflicting_alias"]([container("gam-prod", "web", "gam_web")], "edge"))
+
     def test_pre_up_high_is_strict_even_when_an_exception_exists(self):
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -73,7 +82,7 @@ class ReleaseGateTest(unittest.TestCase):
                 candidate = root / "candidate"
                 security = candidate / "security"
                 security.mkdir(parents=True)
-                for name in (script, "production-inventory.py", "export-artifacts.py"):
+                for name in (script, "production-inventory.py", "export-artifacts.py", "check-development-edge.py"):
                     shutil.copy(Path(__file__).resolve().parents[1] / name, security / name)
                 live = root / "live"
                 live.mkdir()
@@ -123,6 +132,8 @@ if tool == "git":
         print(repo if args[-1] == "--show-toplevel" else "false" if args[-1] == "--is-shallow-repository" else sha)
     elif args[0] == "merge-base" and scenario == "missing" and repo.name == "GAM-Frontend":
         sys.exit(1)
+elif args[:2] == ["network", "inspect"]:
+    print(json.dumps([{"Containers": {}}]))
 elif args[:2] == ["image", "inspect"]:
     print(("sha256:" + "b" * 64 if scenario == "mismatch" else image) + " []")
 elif args[0] == "inspect":
@@ -132,7 +143,7 @@ elif "config" in args:
     if any(arg.endswith("compose-pinned.json") for arg in args):
         print(pathlib.Path(next(arg for arg in args if arg.endswith("compose-pinned.json"))).read_text())
     else:
-        print(json.dumps({"services": {"nginx": {"image": "gam-nginx:release"}}}))
+        print(json.dumps({"services": {"nginx": {"image": "gam-nginx:release"}}, "networks": {"edge": {"name": "edge"}}}))
 elif "ps" in args:
     print("b" * 64)
 '''
