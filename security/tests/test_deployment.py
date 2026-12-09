@@ -12,6 +12,7 @@ from unittest.mock import patch
 from test_policy import policy
 
 
+edge = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-development-edge.py"))
 inventory = runpy.run_path(str(Path(__file__).resolve().parents[1] / "production-inventory.py"))
 IMAGE = "sha256:" + "a" * 64
 SHA = "a" * 40
@@ -28,6 +29,30 @@ class ReleaseGateTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventory["verify_running"](manifest, [{"service": "nginx", "id": "sha256:" + "b" * 64,
                                                     "status": "running", "exit": 0}])
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
+    def test_development_compose_is_isolated_and_joins_edge(self):
+        root = Path(__file__).resolve().parents[2]
+        env = os.environ | {"RELEASE_SHA": "test", "APP_KEY": "test", "DB_PASSWORD": "test",
+                            "GAM_REDIS_PASSWORD": "test", "IDENTITY_PIN_PEPPER": "test", "EDGE_NETWORK": "fixture-edge"}
+        result = subprocess.run(["docker", "compose", "--env-file", ".env.example", "-f", "compose.prod.yaml",
+                                 "-f", "compose.deployment-development.yaml", "config", "--format", "json"],
+                                cwd=root, env=env, capture_output=True, text=True, check=True)
+        model = json.loads(result.stdout)
+        self.assertEqual(model["name"], "gam-development")
+        self.assertFalse(model["services"]["nginx"].get("ports"))
+        self.assertIn("gam_web", model["services"]["nginx"]["networks"]["edge"]["aliases"])
+        self.assertEqual(model["networks"]["edge"]["name"], "fixture-edge")
+        self.assertTrue(model["networks"]["edge"]["external"])
+        self.assertEqual(model["networks"]["backend"]["name"], "gam_development_backend")
+
+    def test_development_edge_rejects_foreign_alias_but_allows_own_service(self):
+        def container(project, service, alias):
+            return {"Config": {"Labels": {"com.docker.compose.project": project, "com.docker.compose.service": service}},
+                    "NetworkSettings": {"Networks": {"edge": {"Aliases": [alias]}}}}
+        self.assertFalse(edge["conflicting_alias"]([container("gam-development", "nginx", "gam_web")], "edge"))
+        self.assertFalse(edge["conflicting_alias"]([container("other", "web", "unrelated")], "edge"))
+        self.assertTrue(edge["conflicting_alias"]([container("gam-prod", "web", "gam_web")], "edge"))
 
     def test_pre_up_high_is_strict_even_when_an_exception_exists(self):
         with TemporaryDirectory() as tmp:
@@ -48,18 +73,20 @@ class ReleaseGateTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "Uses a Linux Bash fixture")
     def test_deploy_never_promotes_on_gate_failures(self):
-        for scenario, stage in (("missing", "submodules"), ("high", "scan"), ("sanitize", "sanitize"),
-                                ("mismatch", "pin"), ("ok", "complete")):
-            with self.subTest(scenario=scenario), TemporaryDirectory() as tmp:
+        for script, scenario, stage in ((script, scenario, stage)
+                for script in ("deploy-release.sh", "deploy-development.sh")
+                for scenario, stage in (("missing", "submodules"), ("high", "scan"), ("sanitize", "sanitize"),
+                                        ("mismatch", "pin"), ("ok", "complete"))):
+            with self.subTest(script=script, scenario=scenario), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 candidate = root / "candidate"
                 security = candidate / "security"
                 security.mkdir(parents=True)
-                for name in ("deploy-release.sh", "production-inventory.py", "export-artifacts.py"):
+                for name in (script, "production-inventory.py", "export-artifacts.py", "check-development-edge.py"):
                     shutil.copy(Path(__file__).resolve().parents[1] / name, security / name)
                 live = root / "live"
                 live.mkdir()
-                (live / ".env.production").touch()
+                (live / (".env.development" if script == "deploy-development.sh" else ".env.production")).touch()
                 fixture = root / "fixture"
                 fixture.mkdir()
                 for name in ("git", "docker"):
@@ -69,7 +96,7 @@ class ReleaseGateTest(unittest.TestCase):
                 (security / "run.sh").write_text(FAKE_SCAN)
                 env = os.environ | {"PATH": f"{fixture}:{os.environ['PATH']}", "TRACE": str(root / "trace"),
                                     "SCENARIO": scenario, "SHA": SHA, "IMAGE": IMAGE}
-                result = subprocess.run(["bash", str(security / "deploy-release.sh"), str(live), SHA, "1-1"],
+                result = subprocess.run(["bash", str(security / script), str(live), SHA, "1-1"],
                                         env=env, capture_output=True, timeout=20)
                 self.assertEqual(result.returncode == 0, scenario == "ok", result.stderr.decode())
                 self.assertNotIn(b"synthetic_dotenv_value", result.stderr)
@@ -105,16 +132,18 @@ if tool == "git":
         print(repo if args[-1] == "--show-toplevel" else "false" if args[-1] == "--is-shallow-repository" else sha)
     elif args[0] == "merge-base" and scenario == "missing" and repo.name == "GAM-Frontend":
         sys.exit(1)
+elif args[:2] == ["network", "inspect"]:
+    print(json.dumps([{"Containers": {}}]))
 elif args[:2] == ["image", "inspect"]:
     print(("sha256:" + "b" * 64 if scenario == "mismatch" else image) + " []")
 elif args[0] == "inspect":
     print(json.dumps(["nginx", image, "running", 0, "healthy"]))
 elif "config" in args:
     print("synthetic_dotenv_value", file=sys.stderr)
-    if args.count("-f") == 2:
-        print(pathlib.Path(args[args.index("-f", args.index("-f") + 1) + 1]).read_text())
+    if any(arg.endswith("compose-pinned.json") for arg in args):
+        print(pathlib.Path(next(arg for arg in args if arg.endswith("compose-pinned.json"))).read_text())
     else:
-        print(json.dumps({"services": {"nginx": {"image": "gam-nginx:release"}}}))
+        print(json.dumps({"services": {"nginx": {"image": "gam-nginx:release"}}, "networks": {"edge": {"name": "edge"}}}))
 elif "ps" in args:
     print("b" * 64)
 '''
