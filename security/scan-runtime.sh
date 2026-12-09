@@ -23,6 +23,9 @@ scan_production() {
         compose_prod=(production_compose release)
     else
         compose_prod=(docker compose --env-file "${GAM_PRODUCTION_ENV_FILE:-.env.production}" -f compose.prod.yaml)
+        if [[ "${GAM_SECURITY_DEVELOPMENT:-false}" == true ]]; then
+            compose_prod+=(-f compose.deployment-development.yaml)
+        fi
     fi
 
     local inventory=security/production-inventory.py plan="$reports/production-expected.json"

@@ -1,0 +1,21 @@
+name: gam-development
+
+services:
+  nginx:
+    ports: !reset []
+    volumes:
+      - ./docker/nginx/development.conf.template:/etc/nginx/templates/gam-prod.conf.template:ro
+      - ./docker/nginx/development-laravel.conf:/etc/nginx/gam/laravel.conf:ro
+    networks:
+      backend: {}
+      edge:
+        aliases: [gam_web]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -qO /dev/null http://127.0.0.1:8081/status && wget -qO /dev/null http://127.0.0.1:8080/healthz']
+
+networks:
+  backend:
+    name: gam_development_backend
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:?Set EDGE_NETWORK to the existing edge nginx Docker network}

@@ -39,6 +39,7 @@ jobs:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           VPS_DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
         shell: bash
         run: |
           set -euo pipefail
@@ -48,8 +49,8 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/gam_deploy
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
 
-          printf -v command 'flock -x "$HOME/.gam-vps-production.lock" bash -s -- %q %q %q' \
-            "$VPS_DEPLOY_DIR" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf -v command 'flock -x "$HOME/.gam-vps-production.lock" bash -s -- %q %q %q %q' \
+            "$VPS_DEPLOY_DIR" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$DEPLOY_ENVIRONMENT"
           evidence="$RUNNER_TEMP/gam-vps-evidence"
           mkdir -p "$evidence"
           partial="$RUNNER_TEMP/gam-deployment.partial"
@@ -62,7 +63,12 @@ jobs:
           exec >&2
           cd -- "$1"
           live=$(pwd -P)
-          test -f .env.production
+          case "$4" in
+            production) env_file=.env.production; deploy_script=deploy-release.sh ;;
+            development) env_file=.env.development; deploy_script=deploy-development.sh ;;
+            *) echo "Entorno inválido." >&2; exit 1 ;;
+          esac
+          test -f "$env_file"
           live_status=$(git status --porcelain 2>/dev/null) || { echo 'No se pudo leer el estado de Git.' >&2; exit 1; }
           if [[ -n "$live_status" ]]; then
             echo 'El repositorio de despliegue tiene cambios locales.' >&2
@@ -77,7 +83,7 @@ jobs:
             { echo 'No se pudo preparar el checkout aislado.' >&2; exit 1; }
           git -C "$candidate" switch --detach "$2" </dev/null >/dev/null 2>&1 ||
             { echo 'No se pudo fijar el SHA en el checkout aislado.' >&2; exit 1; }
-          bash "$candidate/security/deploy-release.sh" "$live" "$2" "$3" </dev/null >&3
+          bash "$candidate/security/$deploy_script" "$live" "$2" "$3" </dev/null >&3
           REMOTE
           printf 'release_sha=%s\nssh_exit=%s\n' "$GITHUB_SHA" "$result" > "$evidence/transport.txt"
           if tar -tzf "$partial" 2>/dev/null | grep -Fx 'deployment-status.json' >/dev/null; then
