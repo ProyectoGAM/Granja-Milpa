@@ -108,9 +108,14 @@ main() {
     git -C "$live" switch --detach "$RELEASE_SHA"
     git -C "$live" submodule update --init --recursive </dev/null
     verify_pins "$live" false
+    # Los bind mounts son públicos; el checkout bajo umask 077 los crea ilegibles para los contenedores.
+    chmod a+r "$live/docker/nginx/development.conf.template" "$live/docker/nginx/development-laravel.conf"
+    chmod -R a+rX "$live/GAM-Backend/contracts/openapi"
     pinned=(docker compose --env-file "$GAM_PRODUCTION_ENV_FILE" -f "$live/compose.prod.yaml" -f "$live/compose.deployment-development.yaml" -f "$override")
     "${pinned[@]}" config --format json | python3 -B "$inventory" verify-pin "$manifest"
 
+    stage=live-nginx
+    "${pinned[@]}" run --rm --no-deps --pull never -T nginx nginx -t </dev/null > "$candidate/.nginx-live.log" 2>&1
     stage=up
     "${pinned[@]}" up -d --no-build --pull never --wait --remove-orphans </dev/null > "$candidate/.up.log" 2>&1
     stage=readback

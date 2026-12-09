@@ -87,6 +87,14 @@ class ReleaseGateTest(unittest.TestCase):
                 live = root / "live"
                 live.mkdir()
                 (live / (".env.development" if script == "deploy-development.sh" else ".env.production")).touch()
+                if script == "deploy-development.sh":
+                    nginx = live / "docker/nginx"
+                    nginx.mkdir(parents=True)
+                    for name in ("development.conf.template", "development-laravel.conf"):
+                        (nginx / name).touch(mode=0o600)
+                    openapi = live / "GAM-Backend/contracts/openapi"
+                    openapi.mkdir(parents=True, mode=0o700)
+                    (openapi / "schema.yaml").touch(mode=0o600)
                 fixture = root / "fixture"
                 fixture.mkdir()
                 for name in ("git", "docker"):
@@ -100,6 +108,10 @@ class ReleaseGateTest(unittest.TestCase):
                                         env=env, capture_output=True, timeout=20)
                 self.assertEqual(result.returncode == 0, scenario == "ok", result.stderr.decode())
                 self.assertNotIn(b"synthetic_dotenv_value", result.stderr)
+                if script == "deploy-development.sh" and scenario == "ok":
+                    for path in (nginx / "development.conf.template", nginx / "development-laravel.conf", openapi / "schema.yaml"):
+                        self.assertTrue(path.stat().st_mode & 0o004, str(path))
+                    self.assertTrue(openapi.stat().st_mode & 0o001)
                 trace = (root / "trace").read_text()
                 self.assertEqual(" switch --detach " in trace, scenario == "ok", trace)
                 self.assertEqual(" up -d --no-build --pull never " in trace, scenario == "ok", trace)
