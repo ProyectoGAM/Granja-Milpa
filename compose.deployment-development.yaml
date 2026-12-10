@@ -1,6 +1,10 @@
 name: gam-development
 
 services:
+  api:
+    environment:
+      DEMO_DB_RESET_ENABLED: "true"
+
   nginx:
     ports: !reset []
     volumes:
