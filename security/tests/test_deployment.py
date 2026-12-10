@@ -34,12 +34,14 @@ class ReleaseGateTest(unittest.TestCase):
     def test_development_compose_is_isolated_and_joins_edge(self):
         root = Path(__file__).resolve().parents[2]
         env = os.environ | {"RELEASE_SHA": "test", "APP_KEY": "test", "DB_PASSWORD": "test",
-                            "GAM_REDIS_PASSWORD": "test", "IDENTITY_PIN_PEPPER": "test", "EDGE_NETWORK": "fixture-edge"}
+                            "GAM_REDIS_PASSWORD": "test", "IDENTITY_PIN_PEPPER": "test", "EDGE_NETWORK": "fixture-edge",
+                            "DEMO_DB_RESET_ENABLED": "false"}
         result = subprocess.run(["docker", "compose", "--env-file", ".env.example", "-f", "compose.prod.yaml",
                                  "-f", "compose.deployment-development.yaml", "config", "--format", "json"],
                                 cwd=root, env=env, capture_output=True, text=True, check=True)
         model = json.loads(result.stdout)
         self.assertEqual(model["name"], "gam-development")
+        self.assertEqual(model["services"]["api"]["environment"]["DEMO_DB_RESET_ENABLED"], "true")
         self.assertFalse(model["services"]["nginx"].get("ports"))
         self.assertIn("gam_web", model["services"]["nginx"]["networks"]["edge"]["aliases"])
         self.assertEqual(model["networks"]["edge"]["name"], "fixture-edge")
